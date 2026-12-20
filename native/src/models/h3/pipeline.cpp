@@ -1,4 +1,5 @@
 #include "models/h3/pipeline.h"
+#include <cstdlib>
 #include "models/h3/pipeline/internal.h"
 
 #include "core/check.h"
@@ -807,11 +808,21 @@ class H3Pipeline final : public engine::Pipeline {
   void set_cancel_flag(const std::atomic<bool>* flag) noexcept override { cancel_flag_ = flag; }
   void set_progress_tracker(engine::ProgressBandTracker* tracker) noexcept override { progress_tracker_ = tracker; }
 
+  static bool free_keep_host_enabled() noexcept {
+    const char* v = std::getenv("TELA_FREE_KEEP_HOST");
+    return v && v[0] != '\0' && std::string_view(v) != "0" && std::string_view(v) != "off" &&
+           std::string_view(v) != "false";
+  }
+
   void free_vram(cudaStream_t stream) override {
     if (stream) gpu::sync_setup(stream);
     model_.graph_cache.reset();
     park_heaps(model_, stream);
-    codecs_.reset();
+    if (free_keep_host_enabled()) {
+      if (codecs_) codecs_->free_vram();
+    } else {
+      codecs_.reset();
+    }
     preview_tae_view_ = {};
     if (preview_tae_) preview_tae_->release_gpu();
     if (stream) gpu::sync_setup(stream);

@@ -910,6 +910,21 @@ void Codecs::finish_decode() {
   }
 }
 
+void Codecs::free_vram() {
+  if (!impl_) return;
+  impl_->cancel_and_drain();
+  std::lock_guard<std::mutex> lock(impl_->state_mu);
+  if (impl_->text) {
+    text_encoder::release_vram(*impl_->text);
+    text_encoder::release_scratch(*impl_->text);
+  }
+  if (impl_->video_enc) impl_->video_enc->release_gpu();
+  if (impl_->video_dec) impl_->video_dec->release_gpu();
+  if (impl_->image_dec) impl_->image_dec->release_gpu();
+  if (impl_->audio_dec) impl_->audio_dec->uploader.release_gpu();
+  log("codecs", "released codec VRAM (kept host weights)");
+}
+
 GazeSet Codecs::gaze(const tela_inputs& in, const Geometry& g, const CodecOpsdSettings& settings) const {
   const std::vector<tela_picture> pics = checked_sheets(in, g, "gaze");
   const std::vector<tela_video> guides = checked_guides(in, g, "gaze");

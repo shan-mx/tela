@@ -389,6 +389,7 @@ class Codecs {
   void clear_prep();
   void finish_encode();
   void finish_decode();
+  void free_vram();
   std::optional<Prompt> try_load_cached_prompt(const tela_inputs& inputs, const Geometry& geometry,
                                                const GazeSet* gazes = nullptr, bool capture_saliency = false,
                                                std::string_view picture_label = "<Picture %d>: ",
