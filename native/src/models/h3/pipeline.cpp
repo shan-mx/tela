@@ -18,6 +18,7 @@
 #include "models/common/sampler.h"
 #include "models/common/vram.h"
 #include "models/h3/adaln_prune.h"
+#include "models/h3/av_latent.h"
 #include "models/h3/controlnet.h"
 #include "models/h3/dit_graph.h"
 #include "models/h3/dit_spectral.h"
@@ -799,6 +800,24 @@ class H3Pipeline final : public engine::Pipeline {
       out.audio_latent_ndim = 3;
     }
     out.step_ms = std::move(dit_result.step_ms);
+
+    if (!options_.save_latent.empty() && !out.latent.empty() && out.latent_t > 0 && out.latent_h > 0 &&
+        out.latent_w > 0) {
+      if (!options_.save_latent.parent_path().empty())
+        std::filesystem::create_directories(options_.save_latent.parent_path());
+      models::h3::av_latent::Data sidecar;
+      sidecar.info.t = out.latent_t;
+      sidecar.info.h = out.latent_h;
+      sidecar.info.w = out.latent_w;
+      sidecar.info.frames = vae::Decoder::output_frames(out.latent_t);
+      sidecar.info.audio_t = (!out.audio_latent.empty() && out.audio_latent_ndim == 3) ? out.audio_latent_shape[2] : 0;
+      sidecar.info.has_audio_state = !out.audio_state.empty();
+      sidecar.video = out.latent;
+      if (sidecar.info.audio_t > 0) sidecar.audio = out.audio_latent;
+      if (sidecar.info.has_audio_state) sidecar.audio_state = out.audio_state;
+      models::h3::av_latent::write(options_.save_latent, sidecar, "h3");
+      log("latent", "saved " + parse::utf8_from_path(options_.save_latent));
+    }
 
     const double dit_ms = dit_result.refiner_ms + std::accumulate(out.step_ms.begin(), out.step_ms.end(), 0.0);
     emit_summary(model_, in, s, decoded, out, dit_ms, since_ms(start));

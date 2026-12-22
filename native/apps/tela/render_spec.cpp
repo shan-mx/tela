@@ -883,7 +883,7 @@ void apply_spec_field(RenderSpec& spec, std::string_view raw_key, std::string_vi
   if (!def) throw BadRequest("unknown option '" + key + "'", param, 400, "unknown_parameter");
   if (policy == SpecPolicy::http_upload) {
     const std::string low = ascii_lower(value);
-    if (def->http == engine::HttpPolicy::deny)
+    if (def->http == engine::HttpPolicy::deny && !(key == "save-latent" && res.allow_local_paths))
       throw BadRequest("option '" + key + "' is not allowed over HTTP", param, 400, "invalid_value");
     if (def->http == engine::HttpPolicy::bare_model_id && low != "none" && low != "off" &&
         !is_bare_asset_spec(value, def->repeatable || def->allow_colon_suffix))

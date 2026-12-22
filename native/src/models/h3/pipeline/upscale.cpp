@@ -321,10 +321,15 @@ void check_latent_upscaler_guards(const model::Options& parsed, const engine::Op
       !parsed.canvas.empty() && !parsed.mask.empty() && !av_latent::is_path(parsed.canvas);
   const bool refvsr_canvas = lu.mode == model::LatentUpscaleMode::refvsr && !parsed.canvas.empty() &&
                              parsed.mask.empty() && !av_latent::is_path(parsed.canvas);
-  if (lu.active() && (!parsed.canvas.empty() || !parsed.mask.empty()) && !stage2_mask_lock && !refvsr_canvas)
+  const bool latent_canvas_handoff =
+      !parsed.canvas.empty() && parsed.mask.empty() && av_latent::is_path(parsed.canvas) &&
+      (lu.mode == model::LatentUpscaleMode::refine || lu.mode == model::LatentUpscaleMode::refvsr ||
+       lu.mode == model::LatentUpscaleMode::upscale_only);
+  if (lu.active() && (!parsed.canvas.empty() || !parsed.mask.empty()) && !stage2_mask_lock && !refvsr_canvas &&
+      !latent_canvas_handoff)
     throw engine::ValidationError(
         "latent-upscaler: --canvas/--mask needs a two-stage mode (:<S1>+<S2> or :denoise=<d>), a media --canvas and "
-        "a --mask (or a TaoMate-RefVSR upsampler with --canvas and no --mask)",
+        "a --mask (or a latent .safetensors / TaoMate-RefVSR --canvas with no --mask)",
         "latent-upscaler");
   if (lu.active() && lu.mode != model::LatentUpscaleMode::upscale_only && !parsed.controlnet.empty())
     throw engine::ValidationError(
@@ -464,7 +469,11 @@ void check_two_stage_upfront(const model::Options& opts, const model::Model& mod
     throw engine::ValidationError("--extend cannot be combined with --latent-upscaler (use --extend <clip>:soft)",
                                   "extend");
   s.two_stage = plan_two_stage_schedule(opts, model.weights.head);
-  s.two_stage.skip_stage1_dit = (opts.latent_upscaler.mode == model::LatentUpscaleMode::refvsr && s.canvas.active);
+  const bool is_latent_canvas = s.canvas.active && !opts.canvas.empty() && av_latent::is_path(opts.canvas);
+  s.two_stage.skip_stage1_dit =
+      (opts.latent_upscaler.mode == model::LatentUpscaleMode::refvsr && s.canvas.active) ||
+      (is_latent_canvas && (opts.latent_upscaler.mode == model::LatentUpscaleMode::refine ||
+                            opts.latent_upscaler.mode == model::LatentUpscaleMode::upscale_only));
   const auto [w2, h2] = s.canvas.refvsr_framing.active
                             ? std::pair<int, int>{s.canvas.refvsr_framing.stage2_width,
                                                   s.canvas.refvsr_framing.stage2_height}
@@ -484,10 +493,10 @@ void check_two_stage_upfront(const model::Options& opts, const model::Model& mod
                     s.geometry.width, s.geometry.height, w2, h2),
         "extend");
   }
-  if (s.canvas.active && !opts.canvas.empty() && av_latent::is_path(opts.canvas)) {
+  if (is_latent_canvas && !s.two_stage.skip_stage1_dit) {
     throw engine::ValidationError(
-        "latent-upscaler: latent --canvas cannot be combined with two-stage --latent-upscaler; use upscale-only mode "
-        "or a pixel --canvas",
+        "latent-upscaler: latent --canvas cannot be combined with split two-stage --latent-upscaler; use :denoise=<d>, "
+        "upscale-only mode, or TaoMate-RefVSR",
         "latent-upscaler");
   }
 
@@ -622,6 +631,13 @@ bool run_latent_upscale_handoff(const model::Options& opts, model::Model& model,
 
   if (opts.latent_upscaler.mode == model::LatentUpscaleMode::upscale_only) {
     stage1_res.video = std::move(video_up);
+    if (standalone_refvsr && !s.canvas.encoded.audio_latent.empty() && s.eff_pack.audio_mode != engine::AudioMode::none) {
+      stage1_res.audio = std::move(s.canvas.encoded.audio_latent);
+      if (s.request.audio_scale != 1.f && s.request.audio_scale != 0.f) {
+        for (float& v : stage1_res.audio) v *= s.request.audio_scale;
+      }
+      s.request.audio_t = s.canvas.encoded.audio_t;
+    }
     s.request.video_h = h2;
     s.request.video_w = w2;
     s.geometry.width = w2 * 16;
